@@ -1,4 +1,4 @@
-// Command bitwarden-exporter exports an individual Bitwarden vault (including
+// Command bw-export exports an individual Bitwarden vault (including
 // attachments as a ZIP archive) for unattended cron/container backups.
 package main
 
@@ -28,11 +28,11 @@ func version() string {
 }
 
 func printUsage(out io.Writer) {
-	fmt.Fprintln(out, "Usage: bitwarden-exporter <command> [--flag=value ...]")
+	fmt.Fprintln(out, "Usage: bw-export <command> [--flag=value ...]")
 	fmt.Fprintln(out, "\nCommands:")
 	fmt.Fprintln(out, "  run      Export the Bitwarden vault")
 	fmt.Fprintln(out, "  version  Print version information and exit")
-	fmt.Fprintln(out, "\nUse \"bitwarden-exporter <command> --help\" for more information about a command.")
+	fmt.Fprintln(out, "\nUse \"bw-export <command> --help\" for more information about a command.")
 }
 
 func main() {
@@ -65,10 +65,10 @@ func execute(args []string, stdout, stderr io.Writer) int {
 }
 
 func runVersion(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
-	flagSet := flag.NewFlagSet("bitwarden-exporter version", flag.ContinueOnError)
+	flagSet := flag.NewFlagSet("bw-export version", flag.ContinueOnError)
 	flagSet.SetOutput(stderr)
 	flagSet.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: bitwarden-exporter version")
+		fmt.Fprintln(stderr, "Usage: bw-export version")
 		fmt.Fprintln(stderr, "Print version information and exit.")
 	}
 	if err := flagSet.Parse(args); err != nil {

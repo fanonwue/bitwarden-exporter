@@ -44,7 +44,7 @@ RUN apt-get update \
 RUN mkdir -p /home/exporter /backups
 
 COPY --from=builder /out/bw /usr/local/bin/bw
-COPY --from=builder /src/bin/bw-export /usr/local/bin/bitwarden-exporter
+COPY --from=builder /src/bin/bw-export /usr/local/bin/bw-export
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Default runtime UID/GID; override via `-e UID=... -e GID=...` at container start.

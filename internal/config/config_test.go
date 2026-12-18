@@ -379,7 +379,7 @@ func TestLoadEncrypt7z(t *testing.T) {
 			t.Fatalf("Load(--help) error = %v, want flag.ErrHelp", err)
 		}
 		help := buf.String()
-		for _, want := range []string{"Usage: bitwarden-exporter run", "--flag=value", "--encrypt=7z", "BW_ENCRYPT", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
+		for _, want := range []string{"Usage: bw-export run", "--flag=value", "--encrypt=7z", "BW_ENCRYPT", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
 			if !strings.Contains(help, want) {
 				t.Fatalf("help output missing %q:\n%s", want, help)
 			}

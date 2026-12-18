@@ -1,11 +1,11 @@
 #!/bin/sh
 # Drops privileges from root to the configured runtime UID/GID before running
-# bitwarden-exporter so exported backup files match host ownership.
+# bw-export so exported backup files match host ownership.
 set -eu
 
 # If already started as a non-root user (e.g. `docker run --user`), run directly.
 if [ "$(id -u)" != "0" ]; then
-    exec /usr/local/bin/bitwarden-exporter "$@"
+    exec /usr/local/bin/bw-export "$@"
 fi
 
 TARGET_UID="${UID}"
@@ -41,6 +41,6 @@ if ! setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --clear-groups -- test 
     chown "${TARGET_UID}:${TARGET_GID}" "$OUT_DIR" 2>/dev/null || true
 fi
 
-# Use exec + setpriv (pre-installed via util-linux) so bitwarden-exporter
+# Use exec + setpriv (pre-installed via util-linux) so bw-export
 # becomes PID 1 and receives SIGINT/SIGTERM directly.
-exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --clear-groups -- /usr/local/bin/bitwarden-exporter "$@"
+exec setpriv --reuid="$TARGET_UID" --regid="$TARGET_GID" --clear-groups -- /usr/local/bin/bw-export "$@"

@@ -76,7 +76,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	if usageOut == nil {
 		usageOut = io.Discard
 	}
-	flagSet := flag.NewFlagSet("bitwarden-exporter run", flag.ContinueOnError)
+	flagSet := flag.NewFlagSet("bw-export run", flag.ContinueOnError)
 	flagSet.SetOutput(usageOut)
 
 	config := Config{
@@ -98,7 +98,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
 	flagSet.BoolVar(&config.SaveLogin, "save-login", true, "Keep the bw CLI login session after exit instead of running bw logout")
 	flagSet.Usage = func() {
-		fmt.Fprintln(usageOut, "Usage: bitwarden-exporter run [--flag=value ...]")
+		fmt.Fprintln(usageOut, "Usage: bw-export run [--flag=value ...]")
 		fmt.Fprintln(usageOut, "Pass values using --flag=value (default convention; e.g. --encrypt=7z --output-dir=/backups).")
 		fmt.Fprintln(usageOut, "\nRequired secrets (via environment variables or *_FILE for Docker secrets):")
 		fmt.Fprintln(usageOut, "  BW_CLIENTID / BW_CLIENTID_FILE")
