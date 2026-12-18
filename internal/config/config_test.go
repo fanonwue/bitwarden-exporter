@@ -312,6 +312,66 @@ func TestLoadEncrypt7z(t *testing.T) {
 		}
 	})
 
+	t.Run("reads encrypt mode from BW_ENCRYPT", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_ENCRYPT", " 7Z ")
+		t.Setenv("BW_BACKUP_PASSWORD", "env-backup-pw")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		loaded, err := Load(nil, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.Encrypt != "7z" {
+			t.Fatalf("Encrypt = %q, want %q", loaded.Encrypt, "7z")
+		}
+		if loaded.BackupPassword != "env-backup-pw" {
+			t.Fatalf("BackupPassword = %q, want %q", loaded.BackupPassword, "env-backup-pw")
+		}
+	})
+
+	t.Run("encrypt flag overrides BW_ENCRYPT", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_ENCRYPT", "7z")
+		t.Setenv("BW_BACKUP_PASSWORD", "")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		// Explicitly passing --encrypt= disables encryption despite BW_ENCRYPT=7z.
+		loaded, err := Load([]string{"--encrypt="}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.Encrypt != "" {
+			t.Fatalf("Encrypt = %q, want empty string", loaded.Encrypt)
+		}
+
+		// Flag also overrides an invalid BW_ENCRYPT value.
+		t.Setenv("BW_ENCRYPT", "bogus")
+		t.Setenv("BW_BACKUP_PASSWORD", "env-backup-pw")
+		loaded, err = Load([]string{"--encrypt=7z"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.Encrypt != "7z" {
+			t.Fatalf("Encrypt = %q, want %q", loaded.Encrypt, "7z")
+		}
+	})
+
+	t.Run("rejects unsupported BW_ENCRYPT mode", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_ENCRYPT", "bogus")
+
+		if _, err := Load(nil, io.Discard); err == nil {
+			t.Fatal("expected error for unsupported BW_ENCRYPT mode")
+		}
+	})
+
 	t.Run("help documents flag=value and backup-password security warning", func(t *testing.T) {
 		var buf bytes.Buffer
 		_, err := Load([]string{"--help"}, &buf)
@@ -319,7 +379,7 @@ func TestLoadEncrypt7z(t *testing.T) {
 			t.Fatalf("Load(--help) error = %v, want flag.ErrHelp", err)
 		}
 		help := buf.String()
-		for _, want := range []string{"--flag=value", "--encrypt=7z", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
+		for _, want := range []string{"--flag=value", "--encrypt=7z", "BW_ENCRYPT", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
 			if !strings.Contains(help, want) {
 				t.Fatalf("help output missing %q:\n%s", want, help)
 			}

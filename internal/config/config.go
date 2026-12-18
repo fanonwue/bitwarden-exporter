@@ -72,9 +72,9 @@ type Config struct {
 // Non-secret options may be set via either env vars or flags (flags win).
 // API credentials and the vault master password are read only from environment
 // variables, *_FILE paths, stdin, or an interactive prompt so they never appear
-// in process lists. When --encrypt=7z is enabled, the backup password may be
-// supplied via --backup-password=<password> (discouraged for security),
-// BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE, or an interactive prompt.
+// in process lists. When --encrypt=7z (or BW_ENCRYPT=7z) is enabled, the backup
+// password may be supplied via --backup-password=<password> (discouraged for
+// security), BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE, or an interactive prompt.
 func Load(args []string, usageOut io.Writer) (Config, error) {
 	if usageOut == nil {
 		usageOut = io.Discard
@@ -87,6 +87,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 		OutputDir: envOrDefault("OUTPUT_DIR", "./backups"),
 		BWPath:    envOrDefault("BW_PATH", "bw"),
 		WorkDir:   strings.TrimSpace(os.Getenv("WORK_DIR")),
+		Encrypt:   strings.TrimSpace(os.Getenv("BW_ENCRYPT")),
 	}
 
 	var passwordFromStdin bool
@@ -95,7 +96,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	flagSet.StringVar(&config.OutputDir, "output-dir", config.OutputDir, "Directory for exported backup files (env: OUTPUT_DIR)")
 	flagSet.StringVar(&config.BWPath, "bw-path", config.BWPath, "Path to the bw CLI binary (env: BW_PATH)")
 	flagSet.StringVar(&config.WorkDir, "work-dir", config.WorkDir, "Parent directory for temporary files; defaults to /dev/shm if available (env: WORK_DIR)")
-	flagSet.StringVar(&config.Encrypt, "encrypt", config.Encrypt, "Encrypt backup archive using the given mode: 7z (default: none)")
+	flagSet.StringVar(&config.Encrypt, "encrypt", config.Encrypt, "Encrypt backup archive using the given mode: 7z (env: BW_ENCRYPT, default: none)")
 	flagSet.StringVar(&config.BackupPassword, "backup-password", "", "Backup archive password for --encrypt=7z (env: BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE; insecure on CLI)")
 	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
 	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
@@ -108,7 +109,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 		fmt.Fprintln(usageOut, "  BW_CLIENTID / BW_CLIENTID_FILE")
 		fmt.Fprintln(usageOut, "  BW_CLIENTSECRET / BW_CLIENTSECRET_FILE")
 		fmt.Fprintln(usageOut, "  BW_PASSWORD / BW_PASSWORD_FILE (or --password-stdin, or prompted on a TTY)")
-		fmt.Fprintln(usageOut, "\nEncryption secrets (required when --encrypt=7z):")
+		fmt.Fprintln(usageOut, "\nEncryption secrets (required when --encrypt=7z or BW_ENCRYPT=7z):")
 		fmt.Fprintln(usageOut, "  BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE (or --backup-password=<password>, or prompted on a TTY)")
 		fmt.Fprintln(usageOut, "  Security note: --backup-password=<password> exposes the password in process lists")
 		fmt.Fprintln(usageOut, "  (ps / /proc) and shell history. Prefer BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE,")
