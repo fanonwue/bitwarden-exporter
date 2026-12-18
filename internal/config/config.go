@@ -19,8 +19,8 @@ var (
 	isInteractive = func() bool {
 		return isTerminal(os.Stdin)
 	}
-	promptForPassword = func(output io.Writer) (string, error) {
-		return readTerminalPassword(os.Stdin, output, "Bitwarden master password: ")
+	promptForPassword = func(output io.Writer, prompt string) (string, error) {
+		return readTerminalPassword(os.Stdin, output, prompt)
 	}
 	stdinReader io.Reader = os.Stdin
 )
