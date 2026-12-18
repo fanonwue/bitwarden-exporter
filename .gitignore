@@ -1,0 +1,6 @@
+backups/
+*.zip
+*.age
+*.7z
+bin/
+.idea

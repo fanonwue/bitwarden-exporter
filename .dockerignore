@@ -1,0 +1,7 @@
+.git
+.idea
+backups
+*.zip
+*.age
+*.7z
+bin

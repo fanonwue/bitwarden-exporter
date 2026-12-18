@@ -1,0 +1,192 @@
+// Package config loads runtime settings and credentials from flags,
+// environment variables, optional secret files (for Docker secrets), and
+// interactive terminal prompts when running attached to a TTY.
+package config
+
+import (
+	"bufio"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+// Hooks overridden in tests to simulate interactive/non-interactive terminals
+// and piped stdin input.
+var (
+	isInteractive = func() bool {
+		return isTerminal(os.Stdin)
+	}
+	promptForPassword = func(output io.Writer) (string, error) {
+		return readTerminalPassword(os.Stdin, output, "Bitwarden master password: ")
+	}
+	stdinReader io.Reader = os.Stdin
+)
+
+// Config holds all settings needed to perform a single vault export.
+type Config struct {
+	// Server is the Bitwarden base URL (for example "https://vault.bitwarden.eu").
+	// If empty, the bw CLI default (https://vault.bitwarden.com) is used.
+	Server string
+
+	// ClientID and ClientSecret are the Bitwarden Personal API Key credentials
+	// used for non-interactive login without 2FA prompts.
+	ClientID     string
+	ClientSecret string
+
+	// Password is the vault master password, used solely to unlock the vault
+	// after API key login.
+	Password string
+
+	// OutputDir is the directory where timestamped export files are written.
+	OutputDir string
+
+	// BWPath is the name or path of the Bitwarden CLI binary.
+	BWPath string
+
+	// WorkDir optionally overrides the parent directory used for temporary
+	// unencrypted staging files. When empty, workspace prefers /dev/shm.
+	WorkDir string
+}
+
+// Load parses configuration from environment variables and CLI flags.
+// Non-secret options may be set via either env vars or flags (flags win).
+// Secrets (API key and master password) are read only from environment
+// variables or *_FILE paths so they never appear in process lists. If no
+// password is provided and stdin is an interactive terminal, Load prompts
+// for it with terminal echo disabled.
+func Load(args []string, usageOut io.Writer) (Config, error) {
+	if usageOut == nil {
+		usageOut = io.Discard
+	}
+	flagSet := flag.NewFlagSet("bitwarden-exporter", flag.ContinueOnError)
+	flagSet.SetOutput(usageOut)
+
+	config := Config{
+		Server:    strings.TrimSpace(os.Getenv("BW_SERVER")),
+		OutputDir: envOrDefault("OUTPUT_DIR", "./backups"),
+		BWPath:    envOrDefault("BW_PATH", "bw"),
+		WorkDir:   strings.TrimSpace(os.Getenv("WORK_DIR")),
+	}
+
+	var passwordFromStdin bool
+	flagSet.StringVar(&config.Server, "server", config.Server, "Bitwarden server URL (env: BW_SERVER, e.g. https://vault.bitwarden.eu)")
+	flagSet.StringVar(&config.OutputDir, "output-dir", config.OutputDir, "Directory for exported backup files (env: OUTPUT_DIR)")
+	flagSet.StringVar(&config.BWPath, "bw-path", config.BWPath, "Path to the bw CLI binary (env: BW_PATH)")
+	flagSet.StringVar(&config.WorkDir, "work-dir", config.WorkDir, "Parent directory for temporary files; defaults to /dev/shm if available (env: WORK_DIR)")
+	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
+	flagSet.Usage = func() {
+		fmt.Fprintln(usageOut, "Usage: bitwarden-exporter [flags]")
+		fmt.Fprintln(usageOut, "\nRequired secrets (via environment variables or *_FILE for Docker secrets):")
+		fmt.Fprintln(usageOut, "  BW_CLIENTID / BW_CLIENTID_FILE")
+		fmt.Fprintln(usageOut, "  BW_CLIENTSECRET / BW_CLIENTSECRET_FILE")
+		fmt.Fprintln(usageOut, "  BW_PASSWORD / BW_PASSWORD_FILE (or --password-stdin, or prompted on a TTY)")
+		fmt.Fprintln(usageOut, "\nFlags:")
+		flagSet.PrintDefaults()
+	}
+
+	if err := flagSet.Parse(args); err != nil {
+		return Config{}, err
+	}
+
+	var err error
+	if config.ClientID, err = readSecret("BW_CLIENTID", "BW_CLIENTID_FILE"); err != nil {
+		return Config{}, err
+	}
+	if config.ClientSecret, err = readSecret("BW_CLIENTSECRET", "BW_CLIENTSECRET_FILE"); err != nil {
+		return Config{}, err
+	}
+
+	if passwordFromStdin {
+		config.Password, err = readPasswordFromStdin(stdinReader)
+		if err != nil {
+			return Config{}, err
+		}
+	} else {
+		if config.Password, err = readSecret("BW_PASSWORD", "BW_PASSWORD_FILE"); err != nil {
+			return Config{}, err
+		}
+
+		// Only prompt for the master password when the other required credentials
+		// are already present and we are attached to an interactive terminal.
+		if config.Password == "" && config.ClientID != "" && config.ClientSecret != "" && isInteractive() {
+			password, promptErr := promptForPassword(usageOut)
+			if promptErr != nil {
+				return Config{}, fmt.Errorf("read password interactively: %w", promptErr)
+			}
+			config.Password = password
+		}
+	}
+
+	if err := config.Validate(); err != nil {
+		return Config{}, err
+	}
+	return config, nil
+}
+
+// Validate checks that all required settings and credentials are present.
+func (c Config) Validate() error {
+	var missing []string
+	if c.ClientID == "" {
+		missing = append(missing, "BW_CLIENTID (or BW_CLIENTID_FILE)")
+	}
+	if c.ClientSecret == "" {
+		missing = append(missing, "BW_CLIENTSECRET (or BW_CLIENTSECRET_FILE)")
+	}
+	if c.Password == "" {
+		missing = append(missing, "BW_PASSWORD (or BW_PASSWORD_FILE)")
+	}
+	if strings.TrimSpace(c.OutputDir) == "" {
+		missing = append(missing, "OUTPUT_DIR")
+	}
+	if strings.TrimSpace(c.BWPath) == "" {
+		missing = append(missing, "BW_PATH")
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("missing required configuration: %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// readPasswordFromStdin reads a single line from input (supporting both
+// newline-terminated pipes like `echo pw | ...` and EOF-terminated input like
+// `printf pw | ...`) and strips only trailing CR/LF characters.
+func readPasswordFromStdin(input io.Reader) (string, error) {
+	reader := bufio.NewReader(input)
+	line, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("read password from stdin: %w", err)
+	}
+	value := strings.TrimRight(line, "\r\n")
+	if value == "" {
+		return "", errors.New("password read from stdin is empty")
+	}
+	return value, nil
+}
+
+// readSecret loads a secret from a file path specified in fileEnvName (standard
+// Docker secrets convention), falling back to the raw envName variable.
+func readSecret(envName, fileEnvName string) (string, error) {
+	if path := strings.TrimSpace(os.Getenv(fileEnvName)); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("read %s (%s): %w", fileEnvName, path, err)
+		}
+		// Strip only trailing line endings so leading/trailing password spaces stay intact.
+		value := strings.TrimRight(string(data), "\r\n")
+		if value == "" {
+			return "", errors.New(fileEnvName + " file is empty")
+		}
+		return value, nil
+	}
+	return os.Getenv(envName), nil
+}
+
+func envOrDefault(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
+		return value
+	}
+	return fallback
+}
