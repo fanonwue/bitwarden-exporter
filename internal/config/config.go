@@ -96,7 +96,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	flagSet.StringVar(&config.BackupPassword, "backup-password", "", "Backup archive password for --encrypt=7z (env: BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE; insecure on CLI)")
 	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
 	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
-	flagSet.BoolVar(&config.SaveLogin, "save-login", true, "Keep the bw CLI login session after exit instead of running bw logout")
+	flagSet.BoolVar(&config.SaveLogin, "save-login", true, "Keep the bw CLI login session after exit instead of running bw logout (disabled automatically when --rm is set)")
 	flagSet.Usage = func() {
 		fmt.Fprintln(usageOut, "Usage: bw-export run [--flag=value ...]")
 		fmt.Fprintln(usageOut, "Pass values using --flag=value (default convention; e.g. --encrypt=7z --output-dir=/backups).")
@@ -119,11 +119,18 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	config.Encrypt = strings.ToLower(strings.TrimSpace(config.Encrypt))
 
 	backupPasswordSet := false
+	saveLoginSet := false
 	flagSet.Visit(func(f *flag.Flag) {
-		if f.Name == "backup-password" {
+		switch f.Name {
+		case "backup-password":
 			backupPasswordSet = true
+		case "save-login":
+			saveLoginSet = true
 		}
 	})
+	if config.RM && !saveLoginSet {
+		config.SaveLogin = false
+	}
 
 	var err error
 	if config.ClientID, err = readSecret("BW_CLIENTID", "BW_CLIENTID_FILE"); err != nil {

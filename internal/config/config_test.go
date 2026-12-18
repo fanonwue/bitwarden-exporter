@@ -402,7 +402,7 @@ func TestLoadRMFlag(t *testing.T) {
 		}
 	})
 
-	t.Run("sets RM true when --rm is passed", func(t *testing.T) {
+	t.Run("sets RM true and SaveLogin false when --rm is passed", func(t *testing.T) {
 		t.Setenv("BW_CLIENTID", "user.test")
 		t.Setenv("BW_CLIENTSECRET", "secret-test")
 		t.Setenv("BW_PASSWORD", "vault-pw")
@@ -414,11 +414,14 @@ func TestLoadRMFlag(t *testing.T) {
 		if !loaded.RM {
 			t.Fatal("RM = false, want true when --rm is passed")
 		}
+		if loaded.SaveLogin {
+			t.Fatal("SaveLogin = true, want false when --rm is passed")
+		}
 	})
 }
 
 func TestLoadSaveLoginFlag(t *testing.T) {
-	t.Run("defaults to false", func(t *testing.T) {
+	t.Run("defaults to true", func(t *testing.T) {
 		t.Setenv("BW_CLIENTID", "user.test")
 		t.Setenv("BW_CLIENTSECRET", "secret-test")
 		t.Setenv("BW_PASSWORD", "vault-pw")
@@ -427,8 +430,8 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() error: %v", err)
 		}
-		if loaded.SaveLogin {
-			t.Fatal("SaveLogin = true, want false by default")
+		if !loaded.SaveLogin {
+			t.Fatal("SaveLogin = false, want true by default")
 		}
 	})
 
@@ -446,6 +449,20 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 		}
 	})
 
+	t.Run("allows combining --rm with --save-login=false", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		loaded, err := Load([]string{"--rm", "--save-login=false"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if !loaded.RM || loaded.SaveLogin {
+			t.Fatalf("got RM=%v SaveLogin=%v, want RM=true SaveLogin=false", loaded.RM, loaded.SaveLogin)
+		}
+	})
+
 	t.Run("rejects combining --save-login with --rm", func(t *testing.T) {
 		t.Setenv("BW_CLIENTID", "user.test")
 		t.Setenv("BW_CLIENTSECRET", "secret-test")
@@ -453,6 +470,9 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 
 		if _, err := Load([]string{"--rm", "--save-login"}, io.Discard); err == nil {
 			t.Fatal("expected error when combining --rm and --save-login")
+		}
+		if _, err := Load([]string{"--rm", "--save-login=true"}, io.Discard); err == nil {
+			t.Fatal("expected error when combining --rm and --save-login=true")
 		}
 	})
 }
