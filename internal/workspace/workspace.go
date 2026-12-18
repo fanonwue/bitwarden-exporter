@@ -18,8 +18,8 @@ type Workspace struct {
 	// Dir is the root temporary directory (mode 0700).
 	Dir string
 
-	// BWAppDataDir is passed as BITWARDENCLI_APPDATA_DIR so the bw CLI stores
-	// its session/config state isolated from any user profile on the host.
+	// BWAppDataDir is passed as BITWARDENCLI_APPDATA_DIR when --rm is enabled so
+	// the bw CLI stores its session/config state isolated from any user profile.
 	BWAppDataDir string
 }
 

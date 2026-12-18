@@ -4,6 +4,7 @@ package bw
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -17,14 +18,16 @@ type Runner interface {
 	Run(ctx context.Context, extraEnv []string, args ...string) (stdout []byte, err error)
 }
 
-// Client orchestrates Bitwarden CLI commands inside an isolated appdata
-// directory so automated runs never interfere with a user's own `bw` session.
+// Client orchestrates Bitwarden CLI commands. When an appDataDir is provided,
+// commands run inside that isolated directory so automated runs never interfere
+// with a user's own `bw` session.
 type Client struct {
 	runner Runner
 }
 
 // NewClient constructs a Client backed by the real `bw` binary at bwPath.
-// appDataDir is passed via BITWARDENCLI_APPDATA_DIR to isolate CLI state.
+// When appDataDir is non-empty, it is passed via BITWARDENCLI_APPDATA_DIR to
+// isolate CLI state.
 func NewClient(bwPath, appDataDir string) *Client {
 	return &Client{
 		runner: &execRunner{
@@ -37,6 +40,35 @@ func NewClient(bwPath, appDataDir string) *Client {
 // NewClientWithRunner constructs a Client using a custom Runner (for tests).
 func NewClientWithRunner(runner Runner) *Client {
 	return &Client{runner: runner}
+}
+
+// Status represents the JSON output returned by `bw status`.
+type Status struct {
+	ServerURL string `json:"serverUrl"`
+	Status    string `json:"status"`
+}
+
+// IsLoggedIn reports whether the bw CLI already has an authenticated session
+// (status is "locked" or "unlocked").
+func (s Status) IsLoggedIn() bool {
+	return s.Status == "locked" || s.Status == "unlocked"
+}
+
+// Status queries `bw status` and returns the parsed client status.
+func (c *Client) Status(ctx context.Context) (Status, error) {
+	output, err := c.runner.Run(ctx, nil, "status")
+	if err != nil {
+		return Status{}, fmt.Errorf("bw status: %w", err)
+	}
+
+	var status Status
+	if err := json.Unmarshal(output, &status); err != nil {
+		return Status{}, fmt.Errorf("parse bw status output: %w", err)
+	}
+	if status.Status == "" {
+		return Status{}, errors.New("bw status returned an empty status field")
+	}
+	return status, nil
 }
 
 // ConfigureServer sets the target Bitwarden server URL (for example

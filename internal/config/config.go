@@ -49,6 +49,16 @@ type Config struct {
 	// WorkDir optionally overrides the parent directory used for temporary
 	// unencrypted staging files. When empty, workspace prefers /dev/shm.
 	WorkDir string
+
+	// Encrypt selects the backup encryption mode ("" for none, "7z" for 7-Zip).
+	Encrypt string
+
+	// BackupPassword is the passphrase used when Encrypt is "7z".
+	BackupPassword string
+
+	// RM isolates bw CLI state in a temporary directory via
+	// BITWARDENCLI_APPDATA_DIR and removes it when the export finishes.
+	RM bool
 }
 
 // Load parses configuration from environment variables and CLI flags.
@@ -77,6 +87,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	flagSet.StringVar(&config.BWPath, "bw-path", config.BWPath, "Path to the bw CLI binary (env: BW_PATH)")
 	flagSet.StringVar(&config.WorkDir, "work-dir", config.WorkDir, "Parent directory for temporary files; defaults to /dev/shm if available (env: WORK_DIR)")
 	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
+	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
 	flagSet.Usage = func() {
 		fmt.Fprintln(usageOut, "Usage: bitwarden-exporter [flags]")
 		fmt.Fprintln(usageOut, "\nRequired secrets (via environment variables or *_FILE for Docker secrets):")

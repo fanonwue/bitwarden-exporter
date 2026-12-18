@@ -1,9 +1,13 @@
 package config
 
 import (
+	"bytes"
+	"errors"
+	"flag"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -171,6 +175,184 @@ func TestLoadPasswordStdin(t *testing.T) {
 
 		if _, err := Load([]string{"--password-stdin"}, io.Discard); err == nil {
 			t.Fatal("expected error for empty stdin password")
+		}
+	})
+}
+
+func TestLoadEncrypt7z(t *testing.T) {
+	t.Run("flag backup password overrides env", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_BACKUP_PASSWORD", "env-backup-pw")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		loaded, err := Load([]string{"--encrypt=7z", "--backup-password=flag-backup-pw"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.Encrypt != "7z" {
+			t.Fatalf("Encrypt = %q, want %q", loaded.Encrypt, "7z")
+		}
+		if loaded.BackupPassword != "flag-backup-pw" {
+			t.Fatalf("BackupPassword = %q, want %q", loaded.BackupPassword, "flag-backup-pw")
+		}
+	})
+
+	t.Run("empty backup password flag does not fall back to env", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_BACKUP_PASSWORD", "env-backup-pw")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		if _, err := Load([]string{"--encrypt=7z", "--backup-password="}, io.Discard); err == nil {
+			t.Fatal("expected error when --backup-password= is explicitly empty")
+		}
+	})
+
+	t.Run("reads backup password from env", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_BACKUP_PASSWORD", "env-backup-pw")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		loaded, err := Load([]string{"--encrypt=7z"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.BackupPassword != "env-backup-pw" {
+			t.Fatalf("BackupPassword = %q, want %q", loaded.BackupPassword, "env-backup-pw")
+		}
+	})
+
+	t.Run("reads backup password from file", func(t *testing.T) {
+		secretPath := filepath.Join(t.TempDir(), "backup-pw.txt")
+		if err := os.WriteFile(secretPath, []byte(" file-backup-pw \r\n"), 0o600); err != nil {
+			t.Fatalf("write secret file: %v", err)
+		}
+
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_BACKUP_PASSWORD", "")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", secretPath)
+
+		loaded, err := Load([]string{"--encrypt=7z"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.BackupPassword != " file-backup-pw " {
+			t.Fatalf("BackupPassword = %q, want %q", loaded.BackupPassword, " file-backup-pw ")
+		}
+	})
+
+	t.Run("prompts for both vault and backup passwords when interactive", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "")
+		t.Setenv("BW_PASSWORD_FILE", "")
+		t.Setenv("BW_BACKUP_PASSWORD", "")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		originalInteractive := isInteractive
+		originalPrompt := promptForPassword
+		t.Cleanup(func() {
+			isInteractive = originalInteractive
+			promptForPassword = originalPrompt
+		})
+
+		var prompts []string
+		isInteractive = func() bool { return true }
+		promptForPassword = func(_ io.Writer, prompt string) (string, error) {
+			prompts = append(prompts, prompt)
+			if prompt == "Vault Password: " {
+				return "prompted-vault", nil
+			}
+			return "prompted-backup", nil
+		}
+
+		loaded, err := Load([]string{"--encrypt=7z"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		wantPrompts := []string{"Vault Password: ", "Backup Password: "}
+		if !slices.Equal(prompts, wantPrompts) {
+			t.Fatalf("prompts = %v, want %v", prompts, wantPrompts)
+		}
+		if loaded.Password != "prompted-vault" || loaded.BackupPassword != "prompted-backup" {
+			t.Fatalf("got passwords (%q, %q), want (%q, %q)", loaded.Password, loaded.BackupPassword, "prompted-vault", "prompted-backup")
+		}
+	})
+
+	t.Run("fails when backup password missing in non-interactive mode", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_BACKUP_PASSWORD", "")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+
+		originalInteractive := isInteractive
+		t.Cleanup(func() { isInteractive = originalInteractive })
+		isInteractive = func() bool { return false }
+
+		if _, err := Load([]string{"--encrypt=7z"}, io.Discard); err == nil {
+			t.Fatal("expected error for missing backup password")
+		}
+	})
+
+	t.Run("rejects unsupported encrypt mode", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		if _, err := Load([]string{"--encrypt=bogus"}, io.Discard); err == nil {
+			t.Fatal("expected error for unsupported encrypt mode")
+		}
+	})
+
+	t.Run("help documents flag=value and backup-password security warning", func(t *testing.T) {
+		var buf bytes.Buffer
+		_, err := Load([]string{"--help"}, &buf)
+		if !errors.Is(err, flag.ErrHelp) {
+			t.Fatalf("Load(--help) error = %v, want flag.ErrHelp", err)
+		}
+		help := buf.String()
+		for _, want := range []string{"--flag=value", "--encrypt=7z", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR"} {
+			if !strings.Contains(help, want) {
+				t.Fatalf("help output missing %q:\n%s", want, help)
+			}
+		}
+	})
+}
+
+func TestLoadRMFlag(t *testing.T) {
+	t.Run("defaults to false", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		loaded, err := Load(nil, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.RM {
+			t.Fatal("RM = true, want false by default")
+		}
+	})
+
+	t.Run("sets RM true when --rm is passed", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		loaded, err := Load([]string{"--rm"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if !loaded.RM {
+			t.Fatal("RM = false, want true when --rm is passed")
 		}
 	})
 }

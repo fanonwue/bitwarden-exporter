@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"bitwarden-exporter/internal/bw"
@@ -18,10 +19,14 @@ import (
 	"bitwarden-exporter/internal/workspace"
 )
 
-const logoutTimeout = 10 * time.Second
+const (
+	logoutTimeout          = 10 * time.Second
+	defaultBitwardenServer = "https://vault.bitwarden.com"
+)
 
 // VaultClient is the subset of Bitwarden CLI operations required by Exporter.
 type VaultClient interface {
+	Status(ctx context.Context) (bw.Status, error)
 	ConfigureServer(ctx context.Context, serverURL string) error
 	LoginAPIKey(ctx context.Context, clientID, clientSecret string) error
 	Unlock(ctx context.Context, password string) (string, error)
@@ -75,28 +80,45 @@ func (e *Exporter) Run(ctx context.Context) (finalPath string, retErr error) {
 		}
 	}()
 
-	client := e.newClient(e.config.BWPath, staging.BWAppDataDir)
-
-	if e.config.Server != "" {
-		e.logger.Info("configuring Bitwarden server", "server", e.config.Server)
-		if err := client.ConfigureServer(ctx, e.config.Server); err != nil {
-			return "", err
-		}
+	appDataDir := ""
+	if e.config.RM {
+		appDataDir = staging.BWAppDataDir
 	}
+	client := e.newClient(e.config.BWPath, appDataDir)
 
-	e.logger.Info("logging in via API key")
-	if err := client.LoginAPIKey(ctx, e.config.ClientID, e.config.ClientSecret); err != nil {
+	e.logger.Info("checking Bitwarden login status")
+	status, err := client.Status(ctx)
+	if err != nil {
 		return "", err
 	}
-	defer func() {
-		// Use a fresh short-lived context so logout still runs even if the main
-		// context was canceled by SIGINT/SIGTERM.
-		logoutCtx, cancel := context.WithTimeout(context.Background(), logoutTimeout)
-		defer cancel()
-		if err := client.Logout(logoutCtx); err != nil {
-			e.logger.Warn("bw logout failed", "error", err)
+
+	if status.IsLoggedIn() {
+		e.logger.Info("already logged in, skipping login", "status", status.Status)
+		if e.config.Server != "" && !sameServerURL(status.ServerURL, e.config.Server) {
+			return "", fmt.Errorf("already logged in to %q, cannot configure server %q (log out first or use --rm)", status.ServerURL, e.config.Server)
 		}
-	}()
+	} else {
+		if e.config.Server != "" {
+			e.logger.Info("configuring Bitwarden server", "server", e.config.Server)
+			if err := client.ConfigureServer(ctx, e.config.Server); err != nil {
+				return "", err
+			}
+		}
+
+		e.logger.Info("logging in via API key")
+		if err := client.LoginAPIKey(ctx, e.config.ClientID, e.config.ClientSecret); err != nil {
+			return "", err
+		}
+		defer func() {
+			// Use a fresh short-lived context so logout still runs even if the main
+			// context was canceled by SIGINT/SIGTERM.
+			logoutCtx, cancel := context.WithTimeout(context.Background(), logoutTimeout)
+			defer cancel()
+			if err := client.Logout(logoutCtx); err != nil {
+				e.logger.Warn("bw logout failed", "error", err)
+			}
+		}()
+	}
 
 	e.logger.Info("unlocking vault")
 	session, err := client.Unlock(ctx, e.config.Password)
@@ -148,4 +170,13 @@ func (e *Exporter) Run(ctx context.Context) (finalPath string, retErr error) {
 	tempPath = "" // Prevent defer from removing the finalized file.
 
 	return finalPath, nil
+}
+
+func sameServerURL(current, desired string) bool {
+	if strings.TrimSpace(current) == "" {
+		current = defaultBitwardenServer
+	}
+	current = strings.TrimRight(strings.TrimSpace(current), "/")
+	desired = strings.TrimRight(strings.TrimSpace(desired), "/")
+	return strings.EqualFold(current, desired)
 }

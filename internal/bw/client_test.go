@@ -3,6 +3,7 @@ package bw
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -100,6 +101,80 @@ func TestClientCommands(t *testing.T) {
 		}
 		if !slices.Equal(runner.calls[0].env, wantEnv) {
 			t.Fatalf("env = %v, want %v", runner.calls[0].env, wantEnv)
+		}
+	})
+
+	t.Run("Status parses unauthenticated JSON", func(t *testing.T) {
+		runner := &fakeRunner{stdout: []byte(`{"serverUrl":null,"status":"unauthenticated"}`)}
+		client := NewClientWithRunner(runner)
+		status, err := client.Status(ctx)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !slices.Equal(runner.calls[0].args, []string{"status"}) {
+			t.Fatalf("args = %v, want [status]", runner.calls[0].args)
+		}
+		if status.Status != "unauthenticated" || status.ServerURL != "" {
+			t.Fatalf("status = %+v, want unauthenticated with empty ServerURL", status)
+		}
+		if status.IsLoggedIn() {
+			t.Fatal("IsLoggedIn() = true, want false for unauthenticated")
+		}
+	})
+
+	t.Run("Status parses locked and unlocked JSON", func(t *testing.T) {
+		for _, state := range []string{"locked", "unlocked"} {
+			runner := &fakeRunner{stdout: []byte(`{"serverUrl":"https://vault.bitwarden.eu","status":"` + state + `"}`)}
+			client := NewClientWithRunner(runner)
+			status, err := client.Status(ctx)
+			if err != nil {
+				t.Fatalf("Status(%s) error: %v", state, err)
+			}
+			if status.Status != state || status.ServerURL != "https://vault.bitwarden.eu" {
+				t.Fatalf("status = %+v, want state=%q and eu server", status, state)
+			}
+			if !status.IsLoggedIn() {
+				t.Fatalf("IsLoggedIn() = false, want true for %q", state)
+			}
+		}
+	})
+
+	t.Run("Status fails on invalid JSON or empty status", func(t *testing.T) {
+		runner := &fakeRunner{stdout: []byte(`not-json`)}
+		if _, err := NewClientWithRunner(runner).Status(ctx); err == nil {
+			t.Fatal("expected error for invalid JSON")
+		}
+
+		runner = &fakeRunner{stdout: []byte(`{"serverUrl":null}`)}
+		if _, err := NewClientWithRunner(runner).Status(ctx); err == nil {
+			t.Fatal("expected error for empty status field")
+		}
+	})
+}
+
+func TestExecRunnerAppDataDirEnv(t *testing.T) {
+	hasAppDataDir := func(env []string) (string, bool) {
+		for _, entry := range env {
+			if value, ok := strings.CutPrefix(entry, "BITWARDENCLI_APPDATA_DIR="); ok {
+				return value, true
+			}
+		}
+		return "", false
+	}
+
+	t.Run("omits BITWARDENCLI_APPDATA_DIR when appDataDir is empty", func(t *testing.T) {
+		t.Setenv("BITWARDENCLI_APPDATA_DIR", "/should/not/be/copied")
+		runner := &execRunner{bwPath: "bw", appDataDir: ""}
+		if value, found := hasAppDataDir(runner.buildEnv(nil)); found {
+			t.Fatalf("unexpected BITWARDENCLI_APPDATA_DIR=%q in env", value)
+		}
+	})
+
+	t.Run("sets BITWARDENCLI_APPDATA_DIR when appDataDir is provided", func(t *testing.T) {
+		runner := &execRunner{bwPath: "bw", appDataDir: "/tmp/isolated-appdata"}
+		value, found := hasAppDataDir(runner.buildEnv(nil))
+		if !found || value != "/tmp/isolated-appdata" {
+			t.Fatalf("BITWARDENCLI_APPDATA_DIR = (%q, %v), want (%q, true)", value, found, "/tmp/isolated-appdata")
 		}
 	})
 }
