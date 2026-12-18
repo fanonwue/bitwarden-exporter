@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -26,22 +27,72 @@ func version() string {
 	return "unknown"
 }
 
+func printUsage(out io.Writer) {
+	fmt.Fprintln(out, "Usage: bitwarden-exporter <command> [--flag=value ...]")
+	fmt.Fprintln(out, "\nCommands:")
+	fmt.Fprintln(out, "  run      Export the Bitwarden vault")
+	fmt.Fprintln(out, "  version  Print version information and exit")
+	fmt.Fprintln(out, "\nUse \"bitwarden-exporter <command> --help\" for more information about a command.")
+}
+
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func execute(args []string, stdout, stderr io.Writer) int {
+	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	}))
 
-	loadedConfig, err := config.Load(os.Args[1:], os.Stderr)
+	if len(args) == 0 {
+		printUsage(stderr)
+		return 0
+	}
+
+	switch args[0] {
+	case "run":
+		return runExport(args[1:], stderr, logger)
+	case "version":
+		return runVersion(args[1:], stdout, stderr, logger)
+	case "help", "-h", "--help":
+		printUsage(stderr)
+		return 0
+	default:
+		logger.Error("unknown subcommand", "command", args[0])
+		printUsage(stderr)
+		return 1
+	}
+}
+
+func runVersion(args []string, stdout, stderr io.Writer, logger *slog.Logger) int {
+	flagSet := flag.NewFlagSet("bitwarden-exporter version", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
+	flagSet.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: bitwarden-exporter version")
+		fmt.Fprintln(stderr, "Print version information and exit.")
+	}
+	if err := flagSet.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 1
+	}
+	if flagSet.NArg() > 0 {
+		logger.Error("unexpected arguments", "command", "version", "args", flagSet.Args())
+		return 1
+	}
+	fmt.Fprintln(stdout, version())
+	return 0
+}
+
+func runExport(args []string, stderr io.Writer, logger *slog.Logger) int {
+	loadedConfig, err := config.Load(args, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			os.Exit(0)
-		}
-		if errors.Is(err, config.ErrVersion) {
-			fmt.Fprintln(os.Stdout, version())
-			os.Exit(0)
+			return 0
 		}
 		logger.Error("configuration error", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// Cancel gracefully on SIGINT/SIGTERM so deferred bw logout and workspace
@@ -57,24 +108,25 @@ func main() {
 		encrypter, err = crypto.NewSevenZip(loadedConfig.BackupPassword)
 		if err != nil {
 			logger.Error("failed to initialize 7z encrypter", "error", err)
-			os.Exit(1)
+			return 1
 		}
 	default:
 		logger.Error("unsupported encryption mode", "encrypt", loadedConfig.Encrypt)
-		os.Exit(1)
+		return 1
 	}
 
 	vaultExporter, err := exporter.New(loadedConfig, encrypter, logger)
 	if err != nil {
 		logger.Error("failed to initialize exporter", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	outputPath, err := vaultExporter.Run(ctx)
 	if err != nil {
 		logger.Error("vault export failed", "error", err)
-		os.Exit(1)
+		return 1
 	}
 
 	logger.Info("vault export completed", "output", outputPath)
+	return 0
 }

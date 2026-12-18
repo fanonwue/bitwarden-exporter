@@ -13,9 +13,6 @@ import (
 	"strings"
 )
 
-// ErrVersion is returned by Load when --version is passed.
-var ErrVersion = errors.New("version requested")
-
 // Hooks overridden in tests to simulate interactive/non-interactive terminals
 // and piped stdin input.
 var (
@@ -79,7 +76,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	if usageOut == nil {
 		usageOut = io.Discard
 	}
-	flagSet := flag.NewFlagSet("bitwarden-exporter", flag.ContinueOnError)
+	flagSet := flag.NewFlagSet("bitwarden-exporter run", flag.ContinueOnError)
 	flagSet.SetOutput(usageOut)
 
 	config := Config{
@@ -91,7 +88,6 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	}
 
 	var passwordFromStdin bool
-	var showVersion bool
 	flagSet.StringVar(&config.Server, "server", config.Server, "Bitwarden server URL (env: BW_SERVER, e.g. --server=https://vault.bitwarden.eu)")
 	flagSet.StringVar(&config.OutputDir, "output-dir", config.OutputDir, "Directory for exported backup files (env: OUTPUT_DIR)")
 	flagSet.StringVar(&config.BWPath, "bw-path", config.BWPath, "Path to the bw CLI binary (env: BW_PATH)")
@@ -101,9 +97,8 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
 	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
 	flagSet.BoolVar(&config.SaveLogin, "save-login", true, "Keep the bw CLI login session after exit instead of running bw logout")
-	flagSet.BoolVar(&showVersion, "version", false, "Print version information and exit")
 	flagSet.Usage = func() {
-		fmt.Fprintln(usageOut, "Usage: bitwarden-exporter [--flag=value ...]")
+		fmt.Fprintln(usageOut, "Usage: bitwarden-exporter run [--flag=value ...]")
 		fmt.Fprintln(usageOut, "Pass values using --flag=value (default convention; e.g. --encrypt=7z --output-dir=/backups).")
 		fmt.Fprintln(usageOut, "\nRequired secrets (via environment variables or *_FILE for Docker secrets):")
 		fmt.Fprintln(usageOut, "  BW_CLIENTID / BW_CLIENTID_FILE")
@@ -120,9 +115,6 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 
 	if err := flagSet.Parse(args); err != nil {
 		return Config{}, err
-	}
-	if showVersion {
-		return Config{}, ErrVersion
 	}
 	config.Encrypt = strings.ToLower(strings.TrimSpace(config.Encrypt))
 

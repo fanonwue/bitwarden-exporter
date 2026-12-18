@@ -379,7 +379,7 @@ func TestLoadEncrypt7z(t *testing.T) {
 			t.Fatalf("Load(--help) error = %v, want flag.ErrHelp", err)
 		}
 		help := buf.String()
-		for _, want := range []string{"--flag=value", "--encrypt=7z", "BW_ENCRYPT", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
+		for _, want := range []string{"Usage: bitwarden-exporter run", "--flag=value", "--encrypt=7z", "BW_ENCRYPT", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
 			if !strings.Contains(help, want) {
 				t.Fatalf("help output missing %q:\n%s", want, help)
 			}
@@ -457,14 +457,8 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 	})
 }
 
-func TestLoadVersionFlag(t *testing.T) {
-	t.Setenv("BW_CLIENTID", "")
-	t.Setenv("BW_CLIENTSECRET", "")
-	t.Setenv("BW_PASSWORD", "")
-	t.Setenv("BW_PASSWORD_FILE", "")
-
-	_, err := Load([]string{"--version"}, io.Discard)
-	if !errors.Is(err, ErrVersion) {
-		t.Fatalf("Load(--version) error = %v, want ErrVersion", err)
+func TestLoadRejectsVersionFlag(t *testing.T) {
+	if _, err := Load([]string{"--version"}, io.Discard); err == nil {
+		t.Fatal("expected error when --version flag is passed")
 	}
 }
