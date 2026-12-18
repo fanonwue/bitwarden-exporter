@@ -19,11 +19,11 @@ RUN curl -fsSL "${BW_DOWNLOAD_URL}" -o /tmp/bw.zip \
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+COPY Makefile ./
 COPY cmd ./cmd
 COPY internal ./internal
 
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
-    -o /out/bitwarden-exporter ./cmd/bitwarden-exporter
+RUN CGO_ENABLED=0 TARGET=prod make build
 
 # --- Stage 2: Minimal glibc runtime ---
 # Why debian:trixie-slim instead of Alpine:
@@ -44,7 +44,7 @@ RUN apt-get update \
 RUN mkdir -p /home/exporter /backups
 
 COPY --from=builder /out/bw /usr/local/bin/bw
-COPY --from=builder /out/bitwarden-exporter /usr/local/bin/bitwarden-exporter
+COPY --from=builder /src/bin/bw-export /usr/local/bin/bitwarden-exporter
 COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 # Default runtime UID/GID; override via `-e UID=... -e GID=...` at container start.
