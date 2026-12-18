@@ -26,10 +26,10 @@ func TestLoadInteractivePasswordPrompt(t *testing.T) {
 			promptForPassword = originalPrompt
 		})
 
-		promptCalled := false
+		var prompts []string
 		isInteractive = func() bool { return true }
-		promptForPassword = func(_ io.Writer) (string, error) {
-			promptCalled = true
+		promptForPassword = func(_ io.Writer, prompt string) (string, error) {
+			prompts = append(prompts, prompt)
 			return "prompted-secret", nil
 		}
 
@@ -37,8 +37,8 @@ func TestLoadInteractivePasswordPrompt(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load() error: %v", err)
 		}
-		if !promptCalled {
-			t.Fatal("expected interactive password prompt to be called")
+		if !slices.Equal(prompts, []string{"Vault Password: "}) {
+			t.Fatalf("prompts = %v, want %v", prompts, []string{"Vault Password: "})
 		}
 		if loaded.Password != "prompted-secret" {
 			t.Fatalf("Password = %q, want %q", loaded.Password, "prompted-secret")
@@ -59,7 +59,7 @@ func TestLoadInteractivePasswordPrompt(t *testing.T) {
 		})
 
 		isInteractive = func() bool { return false }
-		promptForPassword = func(_ io.Writer) (string, error) {
+		promptForPassword = func(_ io.Writer, _ string) (string, error) {
 			t.Fatal("prompt should not be called in non-interactive mode")
 			return "", nil
 		}
@@ -88,7 +88,7 @@ func TestLoadInteractivePasswordPrompt(t *testing.T) {
 		})
 
 		isInteractive = func() bool { return true }
-		promptForPassword = func(_ io.Writer) (string, error) {
+		promptForPassword = func(_ io.Writer, _ string) (string, error) {
 			t.Fatal("prompt should not be called when BW_PASSWORD_FILE is set")
 			return "", nil
 		}
@@ -116,7 +116,7 @@ func TestLoadInteractivePasswordPrompt(t *testing.T) {
 		})
 
 		isInteractive = func() bool { return true }
-		promptForPassword = func(_ io.Writer) (string, error) {
+		promptForPassword = func(_ io.Writer, _ string) (string, error) {
 			t.Fatal("prompt should not be called when API credentials are missing")
 			return "", nil
 		}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -159,7 +160,7 @@ func (e *Exporter) Run(ctx context.Context) (finalPath string, retErr error) {
 		}
 	}()
 
-	e.logger.Info("writing export via encrypter", "extension", e.encrypter.Extension())
+	e.logger.Info("writing export via encrypter", "encrypter", encrypterName(e.encrypter), "extension", e.encrypter.Extension())
 	if err := e.encrypter.Encrypt(ctx, exportPath, tempPath); err != nil {
 		return "", fmt.Errorf("encrypt export: %w", err)
 	}
@@ -170,6 +171,17 @@ func (e *Exporter) Run(ctx context.Context) (finalPath string, retErr error) {
 	tempPath = "" // Prevent defer from removing the finalized file.
 
 	return finalPath, nil
+}
+
+func encrypterName(encrypter crypto.Encrypter) string {
+	t := reflect.TypeOf(encrypter)
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Name() != "" {
+		return t.Name()
+	}
+	return t.String()
 }
 
 func sameServerURL(current, desired string) bool {

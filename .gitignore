@@ -4,3 +4,4 @@ backups/
 *.7z
 bin/
 .idea
+secret

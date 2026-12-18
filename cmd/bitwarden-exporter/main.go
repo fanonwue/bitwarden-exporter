@@ -35,9 +35,22 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	// Encryption is currently a no-op; swap crypto.NoEncrypt{} for a real
-	// crypto.Encrypter implementation (e.g. age or 7z) when ready.
-	vaultExporter, err := exporter.New(loadedConfig, crypto.NoEncrypt{}, logger)
+	var encrypter crypto.Encrypter
+	switch loadedConfig.Encrypt {
+	case "":
+		encrypter = crypto.NoEncrypt{}
+	case "7z":
+		encrypter, err = crypto.NewSevenZip(loadedConfig.BackupPassword)
+		if err != nil {
+			logger.Error("failed to initialize 7z encrypter", "error", err)
+			os.Exit(1)
+		}
+	default:
+		logger.Error("unsupported encryption mode", "encrypt", loadedConfig.Encrypt)
+		os.Exit(1)
+	}
+
+	vaultExporter, err := exporter.New(loadedConfig, encrypter, logger)
 	if err != nil {
 		logger.Error("failed to initialize exporter", "error", err)
 		os.Exit(1)

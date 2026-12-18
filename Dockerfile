@@ -35,11 +35,10 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" \
 # simplicity advantages. On Debian, the self-contained `bw` binary runs
 # natively with no Node.js/npm installation needed.
 #
-# When adding CLI-based encryption later, add `age` or `7zip` to apt-get below.
 FROM debian:trixie-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates 7zip \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /home/exporter /backups
