@@ -319,7 +319,7 @@ func TestLoadEncrypt7z(t *testing.T) {
 			t.Fatalf("Load(--help) error = %v, want flag.ErrHelp", err)
 		}
 		help := buf.String()
-		for _, want := range []string{"--flag=value", "--encrypt=7z", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR"} {
+		for _, want := range []string{"--flag=value", "--encrypt=7z", "--backup-password=<password>", "process lists", "BITWARDENCLI_APPDATA_DIR", "save-login"} {
 			if !strings.Contains(help, want) {
 				t.Fatalf("help output missing %q:\n%s", want, help)
 			}
@@ -353,6 +353,46 @@ func TestLoadRMFlag(t *testing.T) {
 		}
 		if !loaded.RM {
 			t.Fatal("RM = false, want true when --rm is passed")
+		}
+	})
+}
+
+func TestLoadSaveLoginFlag(t *testing.T) {
+	t.Run("defaults to false", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		loaded, err := Load(nil, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.SaveLogin {
+			t.Fatal("SaveLogin = true, want false by default")
+		}
+	})
+
+	t.Run("sets SaveLogin true when --save-login is passed", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		loaded, err := Load([]string{"--save-login"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if !loaded.SaveLogin {
+			t.Fatal("SaveLogin = false, want true when --save-login is passed")
+		}
+	})
+
+	t.Run("rejects combining --save-login with --rm", func(t *testing.T) {
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+
+		if _, err := Load([]string{"--rm", "--save-login"}, io.Discard); err == nil {
+			t.Fatal("expected error when combining --rm and --save-login")
 		}
 	})
 }

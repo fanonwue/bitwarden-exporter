@@ -255,6 +255,106 @@ func TestExporterSkipsLoginWhenAlreadyLoggedIn(t *testing.T) {
 	}
 }
 
+func TestExporterDoesNotLogOutOnFailureWhenAlreadyLoggedIn(t *testing.T) {
+	outputDir := filepath.Join(t.TempDir(), "backups")
+	workParent := t.TempDir()
+	fakeClient := &fakeVaultClient{
+		status:    bw.Status{ServerURL: "https://vault.bitwarden.eu", Status: "unlocked"},
+		exportErr: errors.New("boom"),
+	}
+
+	cfg := config.Config{
+		ClientID:     "user.id",
+		ClientSecret: "secret",
+		Password:     "master-pw",
+		OutputDir:    outputDir,
+		BWPath:       "bw",
+		WorkDir:      workParent,
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	vaultExporter, err := New(cfg, crypto.NoEncrypt{}, logger)
+	if err != nil {
+		t.Fatalf("New() error: %v", err)
+	}
+	vaultExporter.newClient = func(_, _ string) VaultClient { return fakeClient }
+
+	if _, err := vaultExporter.Run(context.Background()); err == nil {
+		t.Fatal("expected error from Run(), got nil")
+	}
+
+	if slices.Contains(fakeClient.steps, "logout") {
+		t.Fatalf("expected logout to be skipped when already logged in, steps = %v", fakeClient.steps)
+	}
+	if _, err := os.Stat(fakeClient.workDir); !os.IsNotExist(err) {
+		t.Fatalf("expected staging workspace %q to be deleted on failure", fakeClient.workDir)
+	}
+}
+
+func TestExporterSaveLoginSkipsLogout(t *testing.T) {
+	t.Run("skips logout on success after authenticating", func(t *testing.T) {
+		outputDir := filepath.Join(t.TempDir(), "backups")
+		workParent := t.TempDir()
+		fakeClient := &fakeVaultClient{payload: []byte("zip")}
+
+		cfg := config.Config{
+			ClientID:     "user.id",
+			ClientSecret: "secret",
+			Password:     "master-pw",
+			OutputDir:    outputDir,
+			BWPath:       "bw",
+			WorkDir:      workParent,
+			SaveLogin:    true,
+		}
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		vaultExporter, err := New(cfg, crypto.NoEncrypt{}, logger)
+		if err != nil {
+			t.Fatalf("New() error: %v", err)
+		}
+		vaultExporter.newClient = func(_, _ string) VaultClient { return fakeClient }
+
+		if _, err := vaultExporter.Run(context.Background()); err != nil {
+			t.Fatalf("Run() error: %v", err)
+		}
+
+		wantSteps := []string{"status", "login", "unlock", "sync", "export"}
+		if !slices.Equal(fakeClient.steps, wantSteps) {
+			t.Fatalf("steps = %v, want %v", fakeClient.steps, wantSteps)
+		}
+	})
+
+	t.Run("skips logout on export failure when SaveLogin is true", func(t *testing.T) {
+		outputDir := filepath.Join(t.TempDir(), "backups")
+		workParent := t.TempDir()
+		fakeClient := &fakeVaultClient{exportErr: errors.New("boom")}
+
+		cfg := config.Config{
+			ClientID:     "user.id",
+			ClientSecret: "secret",
+			Password:     "master-pw",
+			OutputDir:    outputDir,
+			BWPath:       "bw",
+			WorkDir:      workParent,
+			SaveLogin:    true,
+		}
+
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		vaultExporter, err := New(cfg, crypto.NoEncrypt{}, logger)
+		if err != nil {
+			t.Fatalf("New() error: %v", err)
+		}
+		vaultExporter.newClient = func(_, _ string) VaultClient { return fakeClient }
+
+		if _, err := vaultExporter.Run(context.Background()); err == nil {
+			t.Fatal("expected error from Run(), got nil")
+		}
+		if slices.Contains(fakeClient.steps, "logout") {
+			t.Fatalf("expected logout to be skipped with SaveLogin, steps = %v", fakeClient.steps)
+		}
+	})
+}
+
 func TestExporterErrorsOnServerMismatchWhenAlreadyLoggedIn(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "backups")
 	workParent := t.TempDir()

@@ -59,6 +59,10 @@ type Config struct {
 	// RM isolates bw CLI state in a temporary directory via
 	// BITWARDENCLI_APPDATA_DIR and removes it when the export finishes.
 	RM bool
+
+	// SaveLogin keeps the bw CLI login session after the export completes
+	// instead of running `bw logout` when the exporter authenticated itself.
+	SaveLogin bool
 }
 
 // Load parses configuration from environment variables and CLI flags.
@@ -91,6 +95,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	flagSet.StringVar(&config.BackupPassword, "backup-password", "", "Backup archive password for --encrypt=7z (env: BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE; insecure on CLI)")
 	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
 	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
+	flagSet.BoolVar(&config.SaveLogin, "save-login", true, "Keep the bw CLI login session after exit instead of running bw logout")
 	flagSet.Usage = func() {
 		fmt.Fprintln(usageOut, "Usage: bitwarden-exporter [--flag=value ...]")
 		fmt.Fprintln(usageOut, "Pass values using --flag=value (default convention; e.g. --encrypt=7z --output-dir=/backups).")
@@ -184,6 +189,9 @@ func (c Config) Validate() error {
 	}
 	if strings.TrimSpace(c.BWPath) == "" {
 		missing = append(missing, "BW_PATH")
+	}
+	if c.RM && c.SaveLogin {
+		return errors.New("--save-login cannot be used together with --rm (temporary appdata directory is removed on exit)")
 	}
 	switch c.Encrypt {
 	case "":

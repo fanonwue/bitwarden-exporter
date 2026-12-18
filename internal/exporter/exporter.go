@@ -110,15 +110,19 @@ func (e *Exporter) Run(ctx context.Context) (finalPath string, retErr error) {
 		if err := client.LoginAPIKey(ctx, e.config.ClientID, e.config.ClientSecret); err != nil {
 			return "", err
 		}
-		defer func() {
-			// Use a fresh short-lived context so logout still runs even if the main
-			// context was canceled by SIGINT/SIGTERM.
-			logoutCtx, cancel := context.WithTimeout(context.Background(), logoutTimeout)
-			defer cancel()
-			if err := client.Logout(logoutCtx); err != nil {
-				e.logger.Warn("bw logout failed", "error", err)
-			}
-		}()
+		if e.config.SaveLogin {
+			e.logger.Info("keeping Bitwarden login session (--save-login)")
+		} else {
+			defer func() {
+				// Use a fresh short-lived context so logout still runs even if the main
+				// context was canceled by SIGINT/SIGTERM.
+				logoutCtx, cancel := context.WithTimeout(context.Background(), logoutTimeout)
+				defer cancel()
+				if err := client.Logout(logoutCtx); err != nil {
+					e.logger.Warn("bw logout failed", "error", err)
+				}
+			}()
+		}
 	}
 
 	e.logger.Info("unlocking vault")
