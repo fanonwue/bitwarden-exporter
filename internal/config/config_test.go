@@ -396,3 +396,15 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadVersionFlag(t *testing.T) {
+	t.Setenv("BW_CLIENTID", "")
+	t.Setenv("BW_CLIENTSECRET", "")
+	t.Setenv("BW_PASSWORD", "")
+	t.Setenv("BW_PASSWORD_FILE", "")
+
+	_, err := Load([]string{"--version"}, io.Discard)
+	if !errors.Is(err, ErrVersion) {
+		t.Fatalf("Load(--version) error = %v, want ErrVersion", err)
+	}
+}

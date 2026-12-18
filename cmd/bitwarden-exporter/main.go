@@ -6,15 +6,25 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/fanonwue/goutils/buildinfo"
+
 	"bitwarden-exporter/internal/config"
 	"bitwarden-exporter/internal/crypto"
 	"bitwarden-exporter/internal/exporter"
 )
+
+func version() string {
+	if ts := buildinfo.RawTimestamp(); ts != "" {
+		return ts
+	}
+	return "unknown"
+}
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -24,6 +34,10 @@ func main() {
 	loadedConfig, err := config.Load(os.Args[1:], os.Stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		if errors.Is(err, config.ErrVersion) {
+			fmt.Fprintln(os.Stdout, version())
 			os.Exit(0)
 		}
 		logger.Error("configuration error", "error", err)

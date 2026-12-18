@@ -1,3 +1,5 @@
+github.com/fanonwue/goutils v0.1.6 h1:KU+8ZyhS4pE6RP5aggoLKD/l6Q8yryD4L+JzWxvM6zM=
+github.com/fanonwue/goutils v0.1.6/go.mod h1:MHbD/XTJ1bl+jkerAPm4sn21g+pY98LN1ZDmyH4mzlw=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
 golang.org/x/sys v0.51.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
 golang.org/x/term v0.49.0 h1:oW3KVlANijdXEC55bgoaNdUeP5RwPj3Wlfc+I41q3+U=
