@@ -20,6 +20,9 @@ import (
 	"bitwarden-exporter/internal/workspace"
 )
 
+// ErrNilEncrypter is returned by New when no Encrypter is supplied.
+var ErrNilEncrypter = errors.New("encrypter must not be nil")
+
 const (
 	logoutTimeout          = 10 * time.Second
 	defaultBitwardenServer = "https://vault.bitwarden.com"
@@ -50,7 +53,7 @@ type Exporter struct {
 // New creates an Exporter with the given configuration, Encrypter, and logger.
 func New(config config.Config, encrypter crypto.Encrypter, logger *slog.Logger) (*Exporter, error) {
 	if encrypter == nil {
-		return nil, errors.New("encrypter must not be nil")
+		return nil, ErrNilEncrypter
 	}
 	if logger == nil {
 		logger = slog.Default()

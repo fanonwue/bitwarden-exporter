@@ -2,6 +2,7 @@ package bw
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -146,8 +147,8 @@ func TestClientCommands(t *testing.T) {
 		}
 
 		runner = &fakeRunner{stdout: []byte(`{"serverUrl":null}`)}
-		if _, err := NewClientWithRunner(runner).Status(ctx); err == nil {
-			t.Fatal("expected error for empty status field")
+		if _, err := NewClientWithRunner(runner).Status(ctx); !errors.Is(err, ErrEmptyStatus) {
+			t.Fatalf("Status() error = %v, want %v", err, ErrEmptyStatus)
 		}
 	})
 }

@@ -11,6 +11,12 @@ import (
 	"strings"
 )
 
+// Sentinel errors returned for invalid 7z backup passwords.
+var (
+	ErrSevenZipPasswordEmpty   = errors.New("7z backup password must not be empty")
+	ErrSevenZipPasswordNewline = errors.New("7z backup password must not contain newline characters")
+)
+
 // SevenZip encrypts a plaintext export archive into a password-protected,
 // header-encrypted 7z archive by invoking the external `7z` CLI.
 type SevenZip struct {
@@ -122,10 +128,10 @@ func (s SevenZip) Encrypt(ctx context.Context, sourcePath, destPath string) erro
 
 func validateSevenZipPassword(password string) error {
 	if password == "" {
-		return errors.New("7z backup password must not be empty")
+		return ErrSevenZipPasswordEmpty
 	}
 	if strings.ContainsAny(password, "\r\n") {
-		return errors.New("7z backup password must not contain newline characters")
+		return ErrSevenZipPasswordNewline
 	}
 	return nil
 }

@@ -12,6 +12,10 @@ import (
 	"golang.org/x/term"
 )
 
+// ErrPromptInterrupted is returned when interactive password input is aborted
+// by an interrupt or termination signal.
+var ErrPromptInterrupted = errors.New("interrupted")
+
 // isTerminal reports whether file is connected to an interactive terminal.
 func isTerminal(file *os.File) bool {
 	return term.IsTerminal(int(file.Fd()))
@@ -54,7 +58,7 @@ func readTerminalPassword(input *os.File, output io.Writer, prompt string) (stri
 	case <-signalChan:
 		restoreTerminal()
 		_, _ = io.WriteString(output, "\n")
-		return "", errors.New("interrupted")
+		return "", ErrPromptInterrupted
 	case outcome := <-resultChan:
 		_, _ = io.WriteString(output, "\n")
 		if outcome.err != nil && !(errors.Is(outcome.err, io.EOF) && len(outcome.password) > 0) {

@@ -18,6 +18,8 @@ import (
 	"bitwarden-exporter/internal/crypto"
 )
 
+var errExportBoom = errors.New("boom")
+
 type fakeVaultClient struct {
 	status    bw.Status
 	statusErr error
@@ -146,7 +148,7 @@ func TestExporterRunSuccess(t *testing.T) {
 func TestExporterLogsOutAndCleansUpOnExportFailure(t *testing.T) {
 	outputDir := filepath.Join(t.TempDir(), "backups")
 	workParent := t.TempDir()
-	fakeClient := &fakeVaultClient{exportErr: errors.New("boom")}
+	fakeClient := &fakeVaultClient{exportErr: errExportBoom}
 
 	config := config.Config{
 		ClientID:     "user.id",
@@ -164,8 +166,8 @@ func TestExporterLogsOutAndCleansUpOnExportFailure(t *testing.T) {
 	}
 	vaultExporter.newClient = func(_, _ string) VaultClient { return fakeClient }
 
-	if _, err := vaultExporter.Run(context.Background()); err == nil {
-		t.Fatal("expected error from Run(), got nil")
+	if _, err := vaultExporter.Run(context.Background()); !errors.Is(err, errExportBoom) {
+		t.Fatalf("Run() error = %v, want %v", err, errExportBoom)
 	}
 
 	// Logout must still have been called even after ExportZip failed.
@@ -260,7 +262,7 @@ func TestExporterDoesNotLogOutOnFailureWhenAlreadyLoggedIn(t *testing.T) {
 	workParent := t.TempDir()
 	fakeClient := &fakeVaultClient{
 		status:    bw.Status{ServerURL: "https://vault.bitwarden.eu", Status: "unlocked"},
-		exportErr: errors.New("boom"),
+		exportErr: errExportBoom,
 	}
 
 	cfg := config.Config{
@@ -279,8 +281,8 @@ func TestExporterDoesNotLogOutOnFailureWhenAlreadyLoggedIn(t *testing.T) {
 	}
 	vaultExporter.newClient = func(_, _ string) VaultClient { return fakeClient }
 
-	if _, err := vaultExporter.Run(context.Background()); err == nil {
-		t.Fatal("expected error from Run(), got nil")
+	if _, err := vaultExporter.Run(context.Background()); !errors.Is(err, errExportBoom) {
+		t.Fatalf("Run() error = %v, want %v", err, errExportBoom)
 	}
 
 	if slices.Contains(fakeClient.steps, "logout") {
@@ -327,7 +329,7 @@ func TestExporterSaveLoginSkipsLogout(t *testing.T) {
 	t.Run("skips logout on export failure when SaveLogin is true", func(t *testing.T) {
 		outputDir := filepath.Join(t.TempDir(), "backups")
 		workParent := t.TempDir()
-		fakeClient := &fakeVaultClient{exportErr: errors.New("boom")}
+		fakeClient := &fakeVaultClient{exportErr: errExportBoom}
 
 		cfg := config.Config{
 			ClientID:     "user.id",
@@ -346,8 +348,8 @@ func TestExporterSaveLoginSkipsLogout(t *testing.T) {
 		}
 		vaultExporter.newClient = func(_, _ string) VaultClient { return fakeClient }
 
-		if _, err := vaultExporter.Run(context.Background()); err == nil {
-			t.Fatal("expected error from Run(), got nil")
+		if _, err := vaultExporter.Run(context.Background()); !errors.Is(err, errExportBoom) {
+			t.Fatalf("Run() error = %v, want %v", err, errExportBoom)
 		}
 		if slices.Contains(fakeClient.steps, "logout") {
 			t.Fatalf("expected logout to be skipped with SaveLogin, steps = %v", fakeClient.steps)

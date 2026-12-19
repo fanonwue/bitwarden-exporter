@@ -11,14 +11,14 @@ import (
 )
 
 func TestNewSevenZipValidation(t *testing.T) {
-	if _, err := NewSevenZip(""); err == nil {
-		t.Fatal("expected error for empty password")
+	if _, err := NewSevenZip(""); !errors.Is(err, ErrSevenZipPasswordEmpty) {
+		t.Fatalf("NewSevenZip(\"\") error = %v, want %v", err, ErrSevenZipPasswordEmpty)
 	}
-	if _, err := NewSevenZip("bad\npassword"); err == nil {
-		t.Fatal("expected error for password containing newline")
+	if _, err := NewSevenZip("bad\npassword"); !errors.Is(err, ErrSevenZipPasswordNewline) {
+		t.Fatalf("NewSevenZip(newline) error = %v, want %v", err, ErrSevenZipPasswordNewline)
 	}
-	if _, err := NewSevenZip("bad\rpassword"); err == nil {
-		t.Fatal("expected error for password containing carriage return")
+	if _, err := NewSevenZip("bad\rpassword"); !errors.Is(err, ErrSevenZipPasswordNewline) {
+		t.Fatalf("NewSevenZip(CR) error = %v, want %v", err, ErrSevenZipPasswordNewline)
 	}
 
 	encrypter, err := NewSevenZip("valid-password")

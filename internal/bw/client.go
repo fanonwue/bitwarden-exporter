@@ -12,6 +12,12 @@ import (
 	"strings"
 )
 
+// Sentinel errors returned when the `bw` CLI produces unexpected empty output.
+var (
+	ErrEmptyStatus     = errors.New("bw status returned an empty status field")
+	ErrEmptySessionKey = errors.New("bw unlock returned an empty session key")
+)
+
 // Runner executes a single `bw` command. Abstracted as an interface so unit
 // tests can verify CLI invocations without requiring a live `bw` binary.
 type Runner interface {
@@ -66,7 +72,7 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 		return Status{}, fmt.Errorf("parse bw status output: %w", err)
 	}
 	if status.Status == "" {
-		return Status{}, errors.New("bw status returned an empty status field")
+		return Status{}, ErrEmptyStatus
 	}
 	return status, nil
 }
@@ -110,7 +116,7 @@ func (c *Client) Unlock(ctx context.Context, password string) (string, error) {
 
 	session := strings.TrimSpace(string(output))
 	if session == "" {
-		return "", errors.New("bw unlock returned an empty session key")
+		return "", ErrEmptySessionKey
 	}
 	return session, nil
 }

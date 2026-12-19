@@ -13,6 +13,13 @@ import (
 	"strings"
 )
 
+// Sentinel errors returned for invalid configuration or empty secret input.
+var (
+	ErrSaveLoginWithRM = errors.New("--save-login cannot be used together with --rm (temporary appdata directory is removed on exit)")
+	ErrEmptyStdin      = errors.New("password read from stdin is empty")
+	ErrEmptySecretFile = errors.New("secret file is empty")
+)
+
 // Hooks overridden in tests to simulate interactive/non-interactive terminals
 // and piped stdin input.
 var (
@@ -199,7 +206,7 @@ func (c Config) Validate() error {
 		missing = append(missing, "BW_PATH")
 	}
 	if c.RM && c.SaveLogin {
-		return errors.New("--save-login cannot be used together with --rm (temporary appdata directory is removed on exit)")
+		return ErrSaveLoginWithRM
 	}
 	switch c.Encrypt {
 	case "":
@@ -227,7 +234,7 @@ func readPasswordFromStdin(input io.Reader) (string, error) {
 	}
 	value := strings.TrimRight(line, "\r\n")
 	if value == "" {
-		return "", errors.New("password read from stdin is empty")
+		return "", ErrEmptyStdin
 	}
 	return value, nil
 }
@@ -243,7 +250,7 @@ func readSecret(envName, fileEnvName string) (string, error) {
 		// Strip only trailing line endings so leading/trailing password spaces stay intact.
 		value := strings.TrimRight(string(data), "\r\n")
 		if value == "" {
-			return "", errors.New(fileEnvName + " file is empty")
+			return "", fmt.Errorf("%s: %w", fileEnvName, ErrEmptySecretFile)
 		}
 		return value, nil
 	}

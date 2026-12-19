@@ -173,8 +173,8 @@ func TestLoadPasswordStdin(t *testing.T) {
 		t.Cleanup(func() { stdinReader = originalStdin })
 		stdinReader = strings.NewReader("\n")
 
-		if _, err := Load([]string{"--password-stdin"}, io.Discard); err == nil {
-			t.Fatal("expected error for empty stdin password")
+		if _, err := Load([]string{"--password-stdin"}, io.Discard); !errors.Is(err, ErrEmptyStdin) {
+			t.Fatalf("Load(--password-stdin) error = %v, want %v", err, ErrEmptyStdin)
 		}
 	})
 }
@@ -468,11 +468,11 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 		t.Setenv("BW_CLIENTSECRET", "secret-test")
 		t.Setenv("BW_PASSWORD", "vault-pw")
 
-		if _, err := Load([]string{"--rm", "--save-login"}, io.Discard); err == nil {
-			t.Fatal("expected error when combining --rm and --save-login")
+		if _, err := Load([]string{"--rm", "--save-login"}, io.Discard); !errors.Is(err, ErrSaveLoginWithRM) {
+			t.Fatalf("Load(--rm, --save-login) error = %v, want %v", err, ErrSaveLoginWithRM)
 		}
-		if _, err := Load([]string{"--rm", "--save-login=true"}, io.Discard); err == nil {
-			t.Fatal("expected error when combining --rm and --save-login=true")
+		if _, err := Load([]string{"--rm", "--save-login=true"}, io.Discard); !errors.Is(err, ErrSaveLoginWithRM) {
+			t.Fatalf("Load(--rm, --save-login=true) error = %v, want %v", err, ErrSaveLoginWithRM)
 		}
 	})
 }
