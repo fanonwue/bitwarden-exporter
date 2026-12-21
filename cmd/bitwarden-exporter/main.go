@@ -110,6 +110,12 @@ func runExport(args []string, stderr io.Writer, logger *slog.Logger) int {
 			logger.Error("failed to initialize 7z encrypter", "error", err)
 			return 1
 		}
+	case "gpg":
+		encrypter, err = crypto.NewGPG(loadedConfig.BackupKey, loadedConfig.BackupPassword)
+		if err != nil {
+			logger.Error("failed to initialize gpg encrypter", "error", err)
+			return 1
+		}
 	default:
 		logger.Error("unsupported encryption mode", "encrypt", loadedConfig.Encrypt)
 		return 1

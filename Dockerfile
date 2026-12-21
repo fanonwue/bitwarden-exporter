@@ -38,7 +38,7 @@ RUN CGO_ENABLED=0 TARGET=prod make build
 FROM debian:trixie-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates 7zip \
+    && apt-get install -y --no-install-recommends ca-certificates 7zip gnupg \
     && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /home/exporter /backups

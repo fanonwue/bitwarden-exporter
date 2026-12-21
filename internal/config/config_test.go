@@ -477,6 +477,212 @@ func TestLoadSaveLoginFlag(t *testing.T) {
 	})
 }
 
+func TestLoadEncryptGPG(t *testing.T) {
+	baseEnv := func(t *testing.T) {
+		t.Helper()
+		t.Setenv("BW_CLIENTID", "user.test")
+		t.Setenv("BW_CLIENTSECRET", "secret-test")
+		t.Setenv("BW_PASSWORD", "vault-pw")
+		t.Setenv("BW_ENCRYPT", "")
+		t.Setenv("BW_BACKUP_KEY", "")
+		t.Setenv("BW_BACKUP_KEY_FILE", "")
+		t.Setenv("BW_BACKUP_PASSWORD", "")
+		t.Setenv("BW_BACKUP_PASSWORD_FILE", "")
+	}
+
+	t.Run("reads public key from BW_BACKUP_KEY without prompting for password", func(t *testing.T) {
+		baseEnv(t)
+		t.Setenv("BW_ENCRYPT", "gpg")
+		t.Setenv("BW_BACKUP_KEY", "-----BEGIN PGP PUBLIC KEY BLOCK-----\nabc\n-----END PGP PUBLIC KEY BLOCK-----\n")
+
+		originalInteractive := isInteractive
+		originalPrompt := promptForPassword
+		t.Cleanup(func() {
+			isInteractive = originalInteractive
+			promptForPassword = originalPrompt
+		})
+		isInteractive = func() bool { return true }
+		promptForPassword = func(_ io.Writer, prompt string) (string, error) {
+			t.Fatalf("unexpected prompt %q when public key is set", prompt)
+			return "", nil
+		}
+
+		loaded, err := Load(nil, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.Encrypt != "gpg" {
+			t.Fatalf("Encrypt = %q, want %q", loaded.Encrypt, "gpg")
+		}
+		if !strings.Contains(loaded.BackupKey, "BEGIN PGP PUBLIC KEY BLOCK") {
+			t.Fatalf("BackupKey = %q, want armored key", loaded.BackupKey)
+		}
+		if loaded.BackupPassword != "" {
+			t.Fatalf("BackupPassword = %q, want empty in asymmetric mode", loaded.BackupPassword)
+		}
+	})
+
+	t.Run("reads binary public key verbatim from BW_BACKUP_KEY_FILE", func(t *testing.T) {
+		baseEnv(t)
+		rawKey := []byte{0x99, 0x01, 0x0d, 0x04, 0x0a} // ends with 0x0a byte
+		keyPath := filepath.Join(t.TempDir(), "backup.gpg")
+		if err := os.WriteFile(keyPath, rawKey, 0o600); err != nil {
+			t.Fatalf("write key file: %v", err)
+		}
+		t.Setenv("BW_BACKUP_KEY_FILE", keyPath)
+
+		loaded, err := Load([]string{"--encrypt=gpg"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if !bytes.Equal([]byte(loaded.BackupKey), rawKey) {
+			t.Fatalf("BackupKey bytes = %x, want %x", []byte(loaded.BackupKey), rawKey)
+		}
+	})
+
+	t.Run("backup-key flag overrides env vars", func(t *testing.T) {
+		baseEnv(t)
+		emptyPath := filepath.Join(t.TempDir(), "env-key.asc")
+		if err := os.WriteFile(emptyPath, []byte("env-file-key"), 0o600); err != nil {
+			t.Fatalf("write key file: %v", err)
+		}
+		t.Setenv("BW_BACKUP_KEY", "env-key")
+		t.Setenv("BW_BACKUP_KEY_FILE", emptyPath)
+
+		loaded, err := Load([]string{"--encrypt=gpg", "--backup-key=flag-key"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.BackupKey != "flag-key" {
+			t.Fatalf("BackupKey = %q, want %q", loaded.BackupKey, "flag-key")
+		}
+	})
+
+	t.Run("backup-key-file flag overrides env vars", func(t *testing.T) {
+		baseEnv(t)
+		keyPath := filepath.Join(t.TempDir(), "flag-key.asc")
+		if err := os.WriteFile(keyPath, []byte("flag-file-key"), 0o600); err != nil {
+			t.Fatalf("write key file: %v", err)
+		}
+		t.Setenv("BW_BACKUP_KEY", "env-key")
+		t.Setenv("BW_BACKUP_KEY_FILE", "/nonexistent/env-key.asc")
+
+		loaded, err := Load([]string{"--encrypt=gpg", "--backup-key-file=" + keyPath}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.BackupKey != "flag-file-key" {
+			t.Fatalf("BackupKey = %q, want %q", loaded.BackupKey, "flag-file-key")
+		}
+	})
+
+	t.Run("rejects conflicting backup-key and backup-key-file flags", func(t *testing.T) {
+		baseEnv(t)
+		if _, err := Load([]string{"--encrypt=gpg", "--backup-key=abc", "--backup-key-file=/tmp/key.asc"}, io.Discard); !errors.Is(err, ErrBackupKeyConflict) {
+			t.Fatalf("error = %v, want ErrBackupKeyConflict", err)
+		}
+	})
+
+	t.Run("rejects empty explicit key flags and empty key file", func(t *testing.T) {
+		baseEnv(t)
+		t.Setenv("BW_BACKUP_KEY", "env-key")
+
+		if _, err := Load([]string{"--encrypt=gpg", "--backup-key="}, io.Discard); !errors.Is(err, ErrEmptyBackupKey) {
+			t.Fatalf("--backup-key= error = %v, want ErrEmptyBackupKey", err)
+		}
+		if _, err := Load([]string{"--encrypt=gpg", "--backup-key-file="}, io.Discard); !errors.Is(err, ErrEmptyBackupKey) {
+			t.Fatalf("--backup-key-file= error = %v, want ErrEmptyBackupKey", err)
+		}
+
+		emptyPath := filepath.Join(t.TempDir(), "empty.asc")
+		if err := os.WriteFile(emptyPath, []byte("\n"), 0o600); err != nil {
+			t.Fatalf("write empty file: %v", err)
+		}
+		if _, err := Load([]string{"--encrypt=gpg", "--backup-key-file=" + emptyPath}, io.Discard); !errors.Is(err, ErrEmptySecretFile) {
+			t.Fatalf("empty --backup-key-file error = %v, want ErrEmptySecretFile", err)
+		}
+
+		t.Setenv("BW_BACKUP_KEY", "")
+		t.Setenv("BW_BACKUP_KEY_FILE", emptyPath)
+		if _, err := Load([]string{"--encrypt=gpg"}, io.Discard); !errors.Is(err, ErrEmptySecretFile) {
+			t.Fatalf("empty BW_BACKUP_KEY_FILE error = %v, want ErrEmptySecretFile", err)
+		}
+	})
+
+	t.Run("falls back to symmetric password prompt when no key is set", func(t *testing.T) {
+		baseEnv(t)
+		originalInteractive := isInteractive
+		originalPrompt := promptForPassword
+		t.Cleanup(func() {
+			isInteractive = originalInteractive
+			promptForPassword = originalPrompt
+		})
+
+		var prompts []string
+		isInteractive = func() bool { return true }
+		promptForPassword = func(_ io.Writer, prompt string) (string, error) {
+			prompts = append(prompts, prompt)
+			return "prompted-backup", nil
+		}
+
+		loaded, err := Load([]string{"--encrypt=gpg"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() error: %v", err)
+		}
+		if loaded.BackupKey != "" || loaded.BackupPassword != "prompted-backup" {
+			t.Fatalf("got BackupKey=%q BackupPassword=%q, want empty key and prompted password", loaded.BackupKey, loaded.BackupPassword)
+		}
+		if !slices.Equal(prompts, []string{"Backup Password: "}) {
+			t.Fatalf("prompts = %v, want [Backup Password: ]", prompts)
+		}
+	})
+
+	t.Run("falls back to symmetric backup password env and flag", func(t *testing.T) {
+		baseEnv(t)
+		t.Setenv("BW_BACKUP_PASSWORD", "env-pw")
+		loaded, err := Load([]string{"--encrypt=gpg"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() env error: %v", err)
+		}
+		if loaded.BackupPassword != "env-pw" {
+			t.Fatalf("BackupPassword = %q, want %q", loaded.BackupPassword, "env-pw")
+		}
+
+		loaded, err = Load([]string{"--encrypt=gpg", "--backup-password=flag-pw"}, io.Discard)
+		if err != nil {
+			t.Fatalf("Load() flag error: %v", err)
+		}
+		if loaded.BackupPassword != "flag-pw" {
+			t.Fatalf("BackupPassword = %q, want %q", loaded.BackupPassword, "flag-pw")
+		}
+	})
+
+	t.Run("fails in non-interactive mode when neither key nor password is set", func(t *testing.T) {
+		baseEnv(t)
+		originalInteractive := isInteractive
+		t.Cleanup(func() { isInteractive = originalInteractive })
+		isInteractive = func() bool { return false }
+
+		if _, err := Load([]string{"--encrypt=gpg"}, io.Discard); err == nil {
+			t.Fatal("expected error when neither backup key nor password is provided")
+		}
+	})
+
+	t.Run("help documents gpg options", func(t *testing.T) {
+		var buf bytes.Buffer
+		_, err := Load([]string{"--help"}, &buf)
+		if !errors.Is(err, flag.ErrHelp) {
+			t.Fatalf("Load(--help) error = %v, want flag.ErrHelp", err)
+		}
+		help := buf.String()
+		for _, want := range []string{"--encrypt=gpg", "BW_BACKUP_KEY", "BW_BACKUP_KEY_FILE", "--backup-key=<key>", "--backup-key-file=<path>"} {
+			if !strings.Contains(help, want) {
+				t.Fatalf("help output missing %q:\n%s", want, help)
+			}
+		}
+	})
+}
+
 func TestLoadRejectsVersionFlag(t *testing.T) {
 	if _, err := Load([]string{"--version"}, io.Discard); err == nil {
 		t.Fatal("expected error when --version flag is passed")

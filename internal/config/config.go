@@ -5,6 +5,7 @@ package config
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,9 +16,11 @@ import (
 
 // Sentinel errors returned for invalid configuration or empty secret input.
 var (
-	ErrSaveLoginWithRM = errors.New("--save-login cannot be used together with --rm (temporary appdata directory is removed on exit)")
-	ErrEmptyStdin      = errors.New("password read from stdin is empty")
-	ErrEmptySecretFile = errors.New("secret file is empty")
+	ErrSaveLoginWithRM   = errors.New("--save-login cannot be used together with --rm (temporary appdata directory is removed on exit)")
+	ErrEmptyStdin        = errors.New("password read from stdin is empty")
+	ErrEmptySecretFile   = errors.New("secret file is empty")
+	ErrEmptyBackupKey    = errors.New("backup public key must not be empty")
+	ErrBackupKeyConflict = errors.New("--backup-key and --backup-key-file cannot be used together")
 )
 
 // Hooks overridden in tests to simulate interactive/non-interactive terminals
@@ -57,11 +60,17 @@ type Config struct {
 	// unencrypted staging files. When empty, workspace prefers /dev/shm.
 	WorkDir string
 
-	// Encrypt selects the backup encryption mode ("" for none, "7z" for 7-Zip).
+	// Encrypt selects the backup encryption mode ("" for none, "7z" for 7-Zip,
+	// "gpg" for GnuPG).
 	Encrypt string
 
-	// BackupPassword is the passphrase used when Encrypt is "7z".
+	// BackupPassword is the passphrase used for 7z encryption or GPG symmetric
+	// fallback when BackupKey is empty.
 	BackupPassword string
+
+	// BackupKey is the ASCII-armored or binary OpenPGP public key used for GPG
+	// asymmetric encryption. When empty in gpg mode, symmetric encryption is used.
+	BackupKey string
 
 	// RM isolates bw CLI state in a temporary directory via
 	// BITWARDENCLI_APPDATA_DIR and removes it when the export finishes.
@@ -76,9 +85,14 @@ type Config struct {
 // Non-secret options may be set via either env vars or flags (flags win).
 // API credentials and the vault master password are read only from environment
 // variables, *_FILE paths, stdin, or an interactive prompt so they never appear
-// in process lists. When --encrypt=7z (or BW_ENCRYPT=7z) is enabled, the backup
-// password may be supplied via --backup-password=<password> (discouraged for
-// security), BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE, or an interactive prompt.
+// in process lists. When encryption is enabled via --encrypt=7z/gpg (or
+// BW_ENCRYPT=7z/gpg):
+//   - For gpg, a public key supplied via --backup-key=<key>,
+//     --backup-key-file=<path>, BW_BACKUP_KEY, or BW_BACKUP_KEY_FILE enables
+//     asymmetric encryption; otherwise GPG falls back to symmetric encryption.
+//   - For 7z or symmetric gpg, the backup password may be supplied via
+//     --backup-password=<password> (discouraged for security),
+//     BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE, or an interactive prompt.
 func Load(args []string, usageOut io.Writer) (Config, error) {
 	if usageOut == nil {
 		usageOut = io.Discard
@@ -95,12 +109,15 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	}
 
 	var passwordFromStdin bool
+	var backupKeyFile string
 	flagSet.StringVar(&config.Server, "server", config.Server, "Bitwarden server URL (env: BW_SERVER, e.g. --server=https://vault.bitwarden.eu)")
 	flagSet.StringVar(&config.OutputDir, "output-dir", config.OutputDir, "Directory for exported backup files (env: OUTPUT_DIR)")
 	flagSet.StringVar(&config.BWPath, "bw-path", config.BWPath, "Path to the bw CLI binary (env: BW_PATH)")
 	flagSet.StringVar(&config.WorkDir, "work-dir", config.WorkDir, "Parent directory for temporary files; defaults to /dev/shm if available (env: WORK_DIR)")
-	flagSet.StringVar(&config.Encrypt, "encrypt", config.Encrypt, "Encrypt backup archive using the given mode: 7z (env: BW_ENCRYPT, default: none)")
-	flagSet.StringVar(&config.BackupPassword, "backup-password", "", "Backup archive password for --encrypt=7z (env: BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE; insecure on CLI)")
+	flagSet.StringVar(&config.Encrypt, "encrypt", config.Encrypt, "Encrypt backup archive using the given mode: 7z, gpg (env: BW_ENCRYPT, default: none)")
+	flagSet.StringVar(&config.BackupKey, "backup-key", "", "Public key for GPG asymmetric encryption (env: BW_BACKUP_KEY / BW_BACKUP_KEY_FILE; overrides env)")
+	flagSet.StringVar(&backupKeyFile, "backup-key-file", "", "Path to a file containing the public key for GPG asymmetric encryption (overrides env)")
+	flagSet.StringVar(&config.BackupPassword, "backup-password", "", "Backup archive password for --encrypt=7z or symmetric --encrypt=gpg (env: BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE; insecure on CLI)")
 	flagSet.BoolVar(&passwordFromStdin, "password-stdin", false, "Read the Bitwarden master password from stdin (one line)")
 	flagSet.BoolVar(&config.RM, "rm", false, "Set BITWARDENCLI_APPDATA_DIR to a temporary directory for bw CLI state and remove it on exit")
 	flagSet.BoolVar(&config.SaveLogin, "save-login", true, "Keep the bw CLI login session after exit instead of running bw logout (disabled automatically when --rm is set)")
@@ -111,11 +128,15 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 		fmt.Fprintln(usageOut, "  BW_CLIENTID / BW_CLIENTID_FILE")
 		fmt.Fprintln(usageOut, "  BW_CLIENTSECRET / BW_CLIENTSECRET_FILE")
 		fmt.Fprintln(usageOut, "  BW_PASSWORD / BW_PASSWORD_FILE (or --password-stdin, or prompted on a TTY)")
-		fmt.Fprintln(usageOut, "\nEncryption secrets (required when --encrypt=7z or BW_ENCRYPT=7z):")
-		fmt.Fprintln(usageOut, "  BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE (or --backup-password=<password>, or prompted on a TTY)")
-		fmt.Fprintln(usageOut, "  Security note: --backup-password=<password> exposes the password in process lists")
-		fmt.Fprintln(usageOut, "  (ps / /proc) and shell history. Prefer BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE,")
-		fmt.Fprintln(usageOut, "  or the interactive prompt.")
+		fmt.Fprintln(usageOut, "\nEncryption options:")
+		fmt.Fprintln(usageOut, "  For --encrypt=gpg / BW_ENCRYPT=gpg (asymmetric, preferred):")
+		fmt.Fprintln(usageOut, "    BW_BACKUP_KEY / BW_BACKUP_KEY_FILE (or --backup-key=<key> / --backup-key-file=<path>)")
+		fmt.Fprintln(usageOut, "    If no public key is provided, GPG falls back to symmetric encryption.")
+		fmt.Fprintln(usageOut, "  For --encrypt=7z / BW_ENCRYPT=7z or symmetric --encrypt=gpg:")
+		fmt.Fprintln(usageOut, "    BW_BACKUP_PASSWORD / BW_BACKUP_PASSWORD_FILE (or --backup-password=<password>, or prompted on a TTY)")
+		fmt.Fprintln(usageOut, "    Security note: --backup-password=<password> exposes the password in process lists")
+		fmt.Fprintln(usageOut, "    (ps / /proc) and shell history. Prefer BW_BACKUP_PASSWORD, BW_BACKUP_PASSWORD_FILE,")
+		fmt.Fprintln(usageOut, "    or the interactive prompt.")
 		fmt.Fprintln(usageOut, "\nFlags:")
 		flagSet.PrintDefaults()
 	}
@@ -125,25 +146,34 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 	}
 	config.Encrypt = strings.ToLower(strings.TrimSpace(config.Encrypt))
 
+	backupKeySet := false
+	backupKeyFileSet := false
 	backupPasswordSet := false
 	saveLoginSet := false
 	flagSet.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "backup-key":
+			backupKeySet = true
+		case "backup-key-file":
+			backupKeyFileSet = true
 		case "backup-password":
 			backupPasswordSet = true
 		case "save-login":
 			saveLoginSet = true
 		}
 	})
+	if backupKeySet && backupKeyFileSet {
+		return Config{}, ErrBackupKeyConflict
+	}
 	if config.RM && !saveLoginSet {
 		config.SaveLogin = false
 	}
 
 	var err error
-	if config.ClientID, err = readSecret("BW_CLIENTID", "BW_CLIENTID_FILE"); err != nil {
+	if config.ClientID, err = readSecret("BW_CLIENTID", "BW_CLIENTID_FILE", false); err != nil {
 		return Config{}, err
 	}
-	if config.ClientSecret, err = readSecret("BW_CLIENTSECRET", "BW_CLIENTSECRET_FILE"); err != nil {
+	if config.ClientSecret, err = readSecret("BW_CLIENTSECRET", "BW_CLIENTSECRET_FILE", false); err != nil {
 		return Config{}, err
 	}
 
@@ -153,7 +183,7 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 			return Config{}, err
 		}
 	} else {
-		if config.Password, err = readSecret("BW_PASSWORD", "BW_PASSWORD_FILE"); err != nil {
+		if config.Password, err = readSecret("BW_PASSWORD", "BW_PASSWORD_FILE", false); err != nil {
 			return Config{}, err
 		}
 
@@ -168,8 +198,35 @@ func Load(args []string, usageOut io.Writer) (Config, error) {
 		}
 	}
 
-	if config.Encrypt == "7z" && !backupPasswordSet {
-		if config.BackupPassword, err = readSecret("BW_BACKUP_PASSWORD", "BW_BACKUP_PASSWORD_FILE"); err != nil {
+	if config.Encrypt == "gpg" {
+		switch {
+		case backupKeyFileSet:
+			if strings.TrimSpace(backupKeyFile) == "" {
+				return Config{}, fmt.Errorf("--backup-key-file: %w", ErrEmptyBackupKey)
+			}
+			key, readErr := readSecretFile("--backup-key-file", backupKeyFile, true)
+			if readErr != nil {
+				return Config{}, readErr
+			}
+			config.BackupKey = key
+		case backupKeySet:
+			if strings.TrimSpace(config.BackupKey) == "" {
+				return Config{}, ErrEmptyBackupKey
+			}
+		default:
+			key, readErr := readSecret("BW_BACKUP_KEY", "BW_BACKUP_KEY_FILE", true)
+			if readErr != nil {
+				return Config{}, readErr
+			}
+			if strings.TrimSpace(key) != "" {
+				config.BackupKey = key
+			}
+		}
+	}
+
+	needsBackupPassword := config.Encrypt == "7z" || (config.Encrypt == "gpg" && config.BackupKey == "")
+	if needsBackupPassword && !backupPasswordSet {
+		if config.BackupPassword, err = readSecret("BW_BACKUP_PASSWORD", "BW_BACKUP_PASSWORD_FILE", false); err != nil {
 			return Config{}, err
 		}
 		if config.BackupPassword == "" && config.ClientID != "" && config.ClientSecret != "" && config.Password != "" && isInteractive() {
@@ -214,8 +271,12 @@ func (c Config) Validate() error {
 		if c.BackupPassword == "" {
 			missing = append(missing, "BW_BACKUP_PASSWORD (or BW_BACKUP_PASSWORD_FILE, or --backup-password=<password>)")
 		}
+	case "gpg":
+		if c.BackupKey == "" && c.BackupPassword == "" {
+			missing = append(missing, "BW_BACKUP_KEY / BW_BACKUP_KEY_FILE (or --backup-key=<key> / --backup-key-file=<path>) or BW_BACKUP_PASSWORD (or BW_BACKUP_PASSWORD_FILE, or --backup-password=<password>)")
+		}
 	default:
-		return fmt.Errorf("unsupported encryption mode %q (supported: 7z)", c.Encrypt)
+		return fmt.Errorf("unsupported encryption mode %q (supported: 7z, gpg)", c.Encrypt)
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("missing required configuration: %s", strings.Join(missing, ", "))
@@ -239,20 +300,34 @@ func readPasswordFromStdin(input io.Reader) (string, error) {
 	return value, nil
 }
 
+// readSecretFile reads a secret from path. When raw is true, bytes are returned
+// verbatim (preserving binary content such as non-armored OpenPGP public keys)
+// and whitespace-only files are rejected. Otherwise, only trailing CR/LF line
+// endings are stripped so leading/trailing spaces in passwords stay intact.
+func readSecretFile(source, path string, raw bool) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read %s (%s): %w", source, path, err)
+	}
+	if raw {
+		if len(bytes.TrimSpace(data)) == 0 {
+			return "", fmt.Errorf("%s: %w", source, ErrEmptySecretFile)
+		}
+		return string(data), nil
+	}
+	value := strings.TrimRight(string(data), "\r\n")
+	if value == "" {
+		return "", fmt.Errorf("%s: %w", source, ErrEmptySecretFile)
+	}
+	return value, nil
+}
+
 // readSecret loads a secret from a file path specified in fileEnvName (standard
 // Docker secrets convention), falling back to the raw envName variable.
-func readSecret(envName, fileEnvName string) (string, error) {
+// See readSecretFile for the raw flag semantics.
+func readSecret(envName, fileEnvName string, raw bool) (string, error) {
 	if path := strings.TrimSpace(os.Getenv(fileEnvName)); path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return "", fmt.Errorf("read %s (%s): %w", fileEnvName, path, err)
-		}
-		// Strip only trailing line endings so leading/trailing password spaces stay intact.
-		value := strings.TrimRight(string(data), "\r\n")
-		if value == "" {
-			return "", fmt.Errorf("%s: %w", fileEnvName, ErrEmptySecretFile)
-		}
-		return value, nil
+		return readSecretFile(fileEnvName, path, raw)
 	}
 	return os.Getenv(envName), nil
 }
